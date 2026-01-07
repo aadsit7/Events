@@ -1,1 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Recast Partner Sponsorships & Events</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.11/index.global.min.js"></script>
+</head>
+<body class="bg-gray-900 font-[Inter] text-white antialiased min-h-screen flex flex-col">
+  <header class="bg-gray-800 shadow-md">
+    <div class="mx-auto max-w-7xl px-6 py-4 lg:px-12 flex flex-col md:flex-row items-center justify-between gap-4">
+      <h1 class="text-3xl font-semibold leading-tight">Recast Partner Sponsorships & Events</h1>
+      <div class="flex items-center gap-4">
+        <label for="file-input" class="bg-blue-600 hover:bg-blue-700 text-white rounded-full px-4 py-2 shadow-sm transition-colors flex items-center gap-2 cursor-pointer md:hidden">
+          <i data-lucide="upload" class="w-4 h-4"></i>
+          Load File
+        </label>
+        <input id="file-input" type="file" accept=".xlsx" class="hidden">
+        <button id="refresh-btn" class="bg-blue-600 hover:bg-blue-700 text-white rounded-full px-4 py-2 shadow-sm transition-colors flex items-center gap-2">
+          <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+          Refresh
+        </button>
+      </div>
+    </div>
+  </header>
+  <nav class="bg-gray-800">
+    <div class="mx-auto max-w-7xl px-6 py-2 lg:px-12 flex flex-col md:flex-row items-center justify-between gap-4">
+      <div class="flex gap-2 overflow-x-auto">
+        <button data-view="map" class="btn-view active">Map View</button>
+        <button data-view="list" class="btn-view">List View</button>
+        <button data-view="month" class="btn-view">Month View</button>
+        <button data-view="partner" class="btn-view">Partner View</button>
+      </div>
+      <input id="search-input" type="text" placeholder="Search events" class="rounded-full px-4 py-2 bg-gray-700 text-white placeholder-gray-400 w-full md:w-64 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all duration-300">
+    </div>
+  </nav>
+  <main class="flex-1 mx-auto max-w-7xl px-6 py-6 lg:px-12 flex flex-col lg:flex-row gap-6">
+    <div id="content-area" class="flex-1 bg-gray-800 rounded-2xl shadow-md p-6 relative">
+      <div id="map-view" class="h-full"></div>
+      <div id="list-view" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 hidden"></div>
+      <div id="month-view" class="hidden"></div>
+      <div id="partner-view" class="space-y-8 hidden"></div>
+      <div id="loading" class="absolute inset-0 bg-gray-800 flex items-center justify-center rounded-2xl hidden">
+        <i data-lucide="loader-circle" class="w-8 h-8 text-blue-500 animate-spin"></i>
+      </div>
+      <div id="empty-state" class="absolute inset-0 bg-gray-800 flex items-center justify-center rounded-2xl flex-col gap-4 text-center p-6 hidden">
+        <i data-lucide="file-text" class="w-12 h-12 text-gray-400"></i>
+        <p class="text-lg font-medium text-gray-300">No events loaded</p>
+        <p class="text-base text-gray-500">Upload an Excel file or refresh to load from source.</p>
+      </div>
+    </div>
+  </main>
+  <aside id="event-drawer" class="fixed top-0 right-0 h-full w-full md:w-96 bg-gray-800 shadow-2xl transform translate-x-full transition-transform duration-300 ease-in-out z-50 overflow-y-auto p-6">
+    <button id="close-drawer" class="absolute top-4 right-4 text-gray-400 hover:text-white">
+      <i data-lucide="x" class="w-6 h-6"></i>
+    </button>
+    <h3 id="drawer-title" class="text-xl font-semibold mb-4"></h3>
+    <div id="drawer-content" class="text-base text-gray-300 space-y-2"></div>
+  </aside>
+  <button id="filter-btn" class="fixed bottom-4 left-4 bg-gray-700 shadow-md rounded-full p-2 hover:shadow-lg hover:bg-gray-600 transition-all duration-300" aria-label="Filter events by status">
+    <i data-lucide="filter" class="w-5 h-5 text-gray-300"></i>
+  </button>
+  <dialog id="filter-modal" class="rounded-2xl shadow-lg p-6 bg-gray-800 text-white w-full max-w-md backdrop:bg-black/50">
+    <h3 class="text-xl font-semibold mb-4">Filter by Status</h3>
+    <div class="flex flex-col gap-2 text-base">
+      <label class="flex items-center"><input type="checkbox" class="mr-2 rounded bg-gray-700" value="Committed"> Committed</label>
+      <label class="flex items-center"><input type="checkbox" class="mr-2 rounded bg-gray-700" value="Planned"> Planned</label>
+      <label class="flex items-center"><input type="checkbox" class="mr-2 rounded bg-gray-700" value="Completed"> Completed</label>
+    </div>
+    <button id="save-filter" class="mt-6 bg-blue-600 hover:bg-blue-700 text-white rounded-full px-6 py-2 shadow-sm transition-colors">Save</button>
+  </dialog>
+  <script>
+    const STATE = {
+      events: [],
+      filteredEvents: [],
+      searchQuery: '',
+      statuses: new Set(['Committed', 'Planned', 'Completed']),
+      currentView: 'map',
+      map: null,
+      markers: [],
+      geoCache: new Map(),
+      calendar: null,
+    };
+
+    const URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTzJElesaLpPcr1htg1Sr51Z8d11lA1Lw97wB2QUuV6TUz5jPllcEWp4BBiNWG3GQ/pubhtml;
+
+    async function loadEvents(useFetch = true) {
+      showLoading(true);
+      STATE.events = [];
+      if (useFetch) {
+        try {
+          const response = await fetch(URL, { mode: 'cors' });
+          if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+          const arrayBuffer = await response.arrayBuffer();
+          parseExcel(arrayBuffer);
+          return;
+        } catch (error) {
+          console.error('Fetch error:', error);
+        }
+      }
+      showEmptyState(true);
+      showLoading(false);
+    }
+
+    function parseExcel(data) {
+      try {
+        const workbook = XLSX.read(data, { type: 'array' });
+        const sheetName = workbook.SheetNames[0];
+        const worksheet = workbook.Sheets[sheetName];
+        const json = XLSX.utils.sheet_to_json(worksheet);
+        STATE.events = json.map(event => ({
+          ...event,
+          Location: event.Location?.trim() || '',
+          Status: event.Status?.trim() || '',
+          Partner: event.Partner?.trim() || 'Unknown',
+          'Event date': event['Event date'] || event.Month || '',
+          'Event name': event['Event name'] || 'Unnamed Event',
+        }));
+        applyFilters();
+      } catch (error) {
+        console.error('Parse error:', error);
+        showEmptyState(true);
+      } finally {
+        showLoading(false);
+      }
+    }
+
+    function handleFileUpload(file) {
+      const reader = new FileReader();
+      reader.onload = e => parseExcel(e.target.result);
+      reader.readAsArrayBuffer(file);
+    }
+
+    function applyFilters() {
+      let events = STATE.events.filter(event => STATE.statuses.has(event.Status));
+      if (STATE.searchQuery) {
+        const query = STATE.searchQuery.toLowerCase();
+        events = events.filter(event =>
+          (event['Event name']?.toLowerCase().includes(query) ||
+           event.Partner?.toLowerCase().includes(query) ||
+           event.Location?.toLowerCase().includes(query) ||
+           event.Notes?.toLowerCase().includes(query))
+        );
+      }
+      STATE.filteredEvents = events;
+      renderCurrentView();
+      updateEmptyStates();
+    }
+
+    function showLoading(isLoading) {
+      document.getElementById('loading').classList.toggle('hidden', !isLoading);
+    }
+
+    function updateEmptyStates() {
+      const isEmpty = STATE.filteredEvents.length === 0;
+      document.getElementById('empty-state').classList.toggle('hidden', !isEmpty);
+    }
+
+    function initMap() {
+      STATE.map = L.map('map-view', { zoomControl: true, attributionControl: true }).setView([40, -100], 4);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      }).addTo(STATE.map);
+    }
+
+    async function renderMapView() {
+      STATE.markers.forEach(marker => marker.remove());
+      STATE.markers = [];
+      for (const event of STATE.filteredEvents) {
+        const coords = await getCoordinates(event.Location);
+        const isOnline = event.Location.toLowerCase().includes('online') || event.Location.toLowerCase().includes('virtual');
+        const icon = isOnline
+          ? L.divIcon({ html: '<i data-lucide="globe" class="w-6 h-6 text-blue-500"></i>', className: '', iconSize: [24, 24], iconAnchor: [12, 24] })
+          : L.icon({ iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png', shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png', iconSize: [25, 41], iconAnchor: [12, 41] });
+        const marker = L.marker(coords, { icon }).addTo(STATE.map);
+        marker.on('click', () => showEventDetails(event));
+        STATE.markers.push(marker);
+      }
+      lucide.createIcons();
+    }
+
+    function renderListView() {
+      const container = document.getElementById('list-view');
+      container.innerHTML = '';
+      STATE.filteredEvents.forEach(event => {
+        const card = document.createElement('div');
+        card.className = 'bg-gray-700 rounded-2xl shadow-md p-4 hover:shadow-lg transition-all duration-300 cursor-pointer';
+        card.innerHTML = `
+          <div class="flex justify-between items-start mb-2">
+            <span class="bg-blue-900 text-blue-300 text-xs font-medium px-2 py-1 rounded-full">${event['Event type'] || 'Event'}</span>
+            <span class="text-gray-400 text-xs">${event.Status || 'N/A'}</span>
+          </div>
+          <h4 class="text-lg font-medium mb-1">${event['Event name']}</h4>
+          <p class="text-sm text-gray-400 mb-1"><i data-lucide="calendar" class="w-4 h-4 inline mr-1"></i>${event['Event date'] || 'N/A'}</p>
+          <p class="text-sm text-gray-400 mb-1"><i data-lucide="map-pin" class="w-4 h-4 inline mr-1"></i>${event.Location || 'N/A'}</p>
+          <p class="text-sm text-gray-300 line-clamp-2">${event.Notes || 'No notes'}</p>
+        `;
+        card.addEventListener('click', () => showEventDetails(event));
+        container.appendChild(card);
+      });
+      lucide.createIcons();
+    }
+
+    function initCalendar() {
+      const calendarEl = document.getElementById('month-view');
+      STATE.calendar = new FullCalendar.Calendar(calendarEl, {
+        initialView: 'dayGridMonth',
+        events: STATE.filteredEvents.map(event => ({
+          title: event['Event name'],
+          start: event['Event date'],
+          extendedProps: event,
+        })),
+        eventClick: info => showEventDetails(info.event.extendedProps),
+        headerToolbar: { left: 'prev,next today', center: 'title', right: '' },
+        height: '100%',
+        themeSystem: 'standard',
+      });
+      STATE.calendar.render();
+    }
+
+    function renderMonthView() {
+      if (!STATE.calendar) initCalendar();
+      STATE.calendar.removeAllEvents();
+      STATE.calendar.addEventSource(STATE.filteredEvents.map(event => ({
+        title: event['Event name'],
+        start: event['Event date'],
+        extendedProps: event,
+      })));
+    }
+
+    function renderPartnerView() {
+      const container = document.getElementById('partner-view');
+      container.innerHTML = '';
+      const groups = {};
+      STATE.filteredEvents.forEach(event => {
+        const partner = event.Partner || 'Unknown';
+        if (!groups[partner]) groups[partner] = [];
+        groups[partner].push(event);
+      });
+      Object.entries(groups).forEach(([partner, events]) => {
+        const section = document.createElement('section');
+        section.innerHTML = `<h3 class="text-lg font-medium mb-4">${partner}</h3><div class="flex overflow-x-auto gap-4 pb-4"></div>`;
+        const list = section.querySelector('div');
+        events.forEach(event => {
+          const card = document.createElement('div');
+          card.className = 'bg-gray-700 rounded-2xl shadow-md p-4 min-w-[250px] hover:shadow-lg transition-all duration-300 cursor-pointer';
+          card.innerHTML = `
+            <span class="bg-blue-900 text-blue-300 text-xs font-medium px-2 py-1 rounded-full block mb-2">${event['Event type'] || 'Event'}</span>
+            <h4 class="text-md font-medium mb-1">${event['Event name']}</h4>
+            <p class="text-sm text-gray-400">${event['Event date'] || 'N/A'}</p>
+            <p class="text-sm text-gray-400">${event.Location || 'N/A'}</p>
+          `;
+          card.addEventListener('click', () => showEventDetails(event));
+          list.appendChild(card);
+        });
+        container.appendChild(section);
+      });
+    }
+
+    function renderCurrentView() {
+      document.querySelectorAll('#content-area > div').forEach(div => div.classList.add('hidden'));
+      const viewEl = document.getElementById(`${STATE.currentView}-view`);
+      if (viewEl) viewEl.classList.remove('hidden');
+      switch (STATE.currentView) {
+        case 'map': renderMapView(); break;
+        case 'list': renderListView(); break;
+        case 'month': renderMonthView(); break;
+        case 'partner': renderPartnerView(); break;
+      }
+    }
+
+    async function getCoordinates(location) {
+      if (!location) return [39.8283, -98.5795];
+      const lowerLoc = location.toLowerCase();
+      if (STATE.geoCache.has(lowerLoc)) return STATE.geoCache.get(lowerLoc);
+      if (lowerLoc.includes('online') || lowerLoc.includes('virtual')) {
+        const coords = [20, -60];
+        STATE.geoCache.set(lowerLoc, coords);
+        return coords;
+      }
+      try {
+        const response = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(location)}&format=json&limit=1`);
+        const data = await response.json();
+        if (data.length > 0) {
+          const coords = [parseFloat(data[0].lat), parseFloat(data[0].lon)];
+          STATE.geoCache.set(lowerLoc, coords);
+          return coords;
+        }
+      } catch (error) {
+        console.error('Geocoding error:', error);
+      }
+      const defaultCoords = [39.8283, -98.5795];
+      STATE.geoCache.set(lowerLoc, defaultCoords);
+      return defaultCoords;
+    }
+
+    function showEventDetails(event) {
+      document.getElementById('drawer-title').textContent = event['Event name'] || 'Event Details';
+      const content = `
+        <p><strong>Date:</strong> ${event['Event date'] || 'N/A'}</p>
+        <p><strong>Location:</strong> ${event.Location || 'N/A'}</p>
+        <p><strong>Type:</strong> ${event['Event type'] || 'N/A'}</p>
+        <p><strong>Partner:</strong> ${event.Partner || 'N/A'}</p>
+        <p><strong>Sponsorship:</strong> ${event['Sponsorship type'] || 'N/A'} - ${event['Sponsorship Amount'] || 'N/A'}</p>
+        <p><strong>Status:</strong> ${event.Status || 'N/A'}</p>
+        <p><strong>Notes:</strong> ${event.Notes || 'None'}</p>
+      `;
+      document.getElementById('drawer-content').innerHTML = content;
+      document.getElementById('event-drawer').classList.remove('translate-x-full');
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+      initMap();
+      loadEvents();
+      setInterval(() => loadEvents(), 300000);
+
+      document.querySelectorAll('.btn-view').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.btn-view').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          STATE.currentView = btn.dataset.view;
+          renderCurrentView();
+        });
+      });
+
+      document.getElementById('search-input').addEventListener('input', e => {
+        STATE.searchQuery = e.target.value;
+        applyFilters();
+      });
+
+      document.getElementById('file-input').addEventListener('change', e => {
+        const file = e.target.files[0];
+        if (file) handleFileUpload(file);
+      });
+
+      document.getElementById('refresh-btn').addEventListener('click', () => loadEvents());
+
+      document.getElementById('close-drawer').addEventListener('click', () => {
+        document.getElementById('event-drawer').classList.add('translate-x-full');
+      });
+
+      document.getElementById('filter-btn').addEventListener('click', () => {
+        const modal = document.getElementById('filter-modal');
+        modal.querySelectorAll('input[type="checkbox"]').forEach(checkbox => {
+          checkbox.checked = STATE.statuses.has(checkbox.value);
+        });
+        modal.showModal();
+      });
+
+      document.getElementById('save-filter').addEventListener('click', () => {
+        const selected = new Set();
+        document.querySelectorAll('#filter-modal input[type="checkbox"]:checked').forEach(checkbox => selected.add(checkbox.value));
+        STATE.statuses = selected.size > 0 ? selected : new Set(['Committed', 'Planned', 'Completed']);
+        applyFilters();
+        document.getElementById('filter-modal').close();
+      });
+    });
+  </script>
+  <style>
+    .btn-view {
+      background-color: #1e293b;
+      color: white;
+      padding: 0.5rem 1rem;
+      border-radius: 9999px;
+      font-weight: 500;
+      transition: all 300ms ease-in-out;
+    }
+    .btn-view:hover {
+      background-color: #334155;
+    }
+    .btn-view.active {
+      background-color: #3b82f6;
+    }
+    #month-view .fc {
+      --fc-bg-event-opacity: 0.3;
+      --fc-border-color: #374151;
+      --fc-daygrid-event-dot-width: 5px;
+      --fc-today-bg-color: rgba(59, 130, 246, 0.1);
+      --fc-page-bg-color: #1f2937;
+      --fc-neutral-bg-color: #1f2937;
+      --fc-list-event-hover-bg-color: #374151;
+      --fc-highlight-color: rgba(59, 130, 246, 0.2);
+      color: white;
+    }
+    #month-view .fc .fc-toolbar {
+      background: #1e293b;
+    }
+    #month-view .fc .fc-button {
+      background: #3b82f6;
+      border: none;
+    }
+    #month-view .fc .fc-button-primary:not(.fc-button-active) {
+      background: #1e293b;
+    }
+  </style>
+</body>
+</html>
 
